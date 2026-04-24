@@ -10,7 +10,6 @@ import { Connections, GhostConnectionLine, anchorForSide, bestSides } from "./Co
 import { ConnectionPorts, portPosition } from "./ConnectionPorts"
 import { GroupBox } from "./GroupBox"
 import { Toolbar } from "./Toolbar"
-import { AskBar } from "./AskBar"
 import { AppSidebar } from "./AppSidebar"
 import { QuickAddMenu } from "./QuickAddMenu"
 import { ResearchModeToggle } from "./ResearchModeToggle"
@@ -561,8 +560,6 @@ export function CanvasPage(): JSX.Element {
         hasSelection={selectedIds.size > 0}
       />
 
-      <AskBar onSubmit={(q) => onAsk(q)} selectionSymbols={selectionSymbols} />
-
       <QuickAddMenu
         open={quickAdd !== null}
         screenPos={quickAdd?.screen ?? { x: 0, y: 0 }}
@@ -586,8 +583,6 @@ export function CanvasPage(): JSX.Element {
         mode={research.mode}
         liveAvailable={research.liveAvailable}
         onModeChange={research.setMode}
-        onSetApiKey={research.setApiKey}
-        onClearApiKey={research.clearApiKey}
       />
 
       {/* Hotkey hint */}

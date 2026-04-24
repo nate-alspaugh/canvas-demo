@@ -1,103 +1,92 @@
-import Anthropic from "@anthropic-ai/sdk"
 import { getCompany } from "../companies"
 import type { AskInput, ReportChunk, ResearchClient } from "./client"
 
-const MODEL = "claude-sonnet-4-6"
-const MAX_TOKENS = 1024
+const ENDPOINT = "/api/research"
 
-const SYSTEM_PROMPT = `You are a sharp buy-side research analyst writing concise, high-signal notes on public companies.
+interface ProxyChunk {
+  type: "text" | "done" | "error"
+  content?: string
+}
 
-Style rules:
-- Start with the headline finding in bold. No preamble.
-- Use markdown. Prefer numbered lists for enumeration (3 items is the sweet spot).
-- Be specific: name the mechanism, the catalyst, the metric to watch.
-- No hedging language ("might," "could potentially," "various factors"). If something is conditional, state the condition.
-- No disclaimer boilerplate. No "consult a financial advisor."
-- Under 300 words unless the question genuinely requires more.
-- End with a single "Signal to watch:" line when relevant.
-
-You are writing for a reader who already knows the basics. Skip the 101.`
-
-function buildUserPrompt(input: AskInput): string {
-  const { question, selectionSymbols } = input
-
-  if (selectionSymbols.length === 0) {
-    return question
-  }
-
-  const companyContext = selectionSymbols
+function buildCompanyContext(symbols: string[]) {
+  return symbols
     .map((sym) => {
       const c = getCompany(sym)
-      if (!c) return `${sym}`
-      return `${sym} (${c.name}) — ${c.sector}. Last: $${c.price.toFixed(2)} (${c.changePct >= 0 ? "+" : ""}${c.changePct.toFixed(2)}%). ${c.description}`
+      if (!c) return null
+      return {
+        symbol: c.symbol,
+        name: c.name,
+        sector: c.sector,
+        price: c.price,
+        changePct: c.changePct,
+        description: c.description,
+      }
     })
-    .join("\n")
-
-  return `Context — selected on canvas:
-${companyContext}
-
-Question: ${question}`
+    .filter((c): c is NonNullable<typeof c> => c !== null)
 }
 
-function getApiKey(): string | null {
-  const fromEnv = import.meta.env.VITE_ANTHROPIC_API_KEY as string | undefined
-  if (fromEnv) return fromEnv
-  const fromLocal = typeof localStorage !== "undefined" ? localStorage.getItem("anthropic_api_key") : null
-  return fromLocal
-}
-
-export function isLiveAvailable(): boolean {
-  return Boolean(getApiKey())
-}
-
-let cachedClient: Anthropic | null = null
-function getClient(): Anthropic | null {
-  const key = getApiKey()
-  if (!key) return null
-  if (!cachedClient || (cachedClient as unknown as { apiKey: string }).apiKey !== key) {
-    cachedClient = new Anthropic({
-      apiKey: key,
-      dangerouslyAllowBrowser: true,
-    })
+export async function probeLiveAvailable(): Promise<boolean> {
+  try {
+    const res = await fetch(ENDPOINT, { method: "GET" })
+    return res.ok
+  } catch {
+    return false
   }
-  return cachedClient
 }
 
 export const liveClient: ResearchClient = {
   async *askQuestion(input: AskInput): AsyncIterable<ReportChunk> {
-    const client = getClient()
-    if (!client) {
-      yield { type: "error", content: "No API key configured. Set VITE_ANTHROPIC_API_KEY in .env.local or paste one via the key button." }
+    let response: Response
+    try {
+      response = await fetch(ENDPOINT, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          question: input.question,
+          selectionSymbols: input.selectionSymbols,
+          companyContext: buildCompanyContext(input.selectionSymbols),
+        }),
+      })
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Unknown error"
+      yield { type: "error", content: `Network error: ${message}` }
       yield { type: "done" }
       return
     }
 
-    const userPrompt = buildUserPrompt(input)
+    if (!response.body) {
+      yield { type: "error", content: "No response body from server" }
+      yield { type: "done" }
+      return
+    }
 
-    try {
-      const stream = client.messages.stream({
-        model: MODEL,
-        max_tokens: MAX_TOKENS,
-        system: [
-          {
-            type: "text",
-            text: SYSTEM_PROMPT,
-            cache_control: { type: "ephemeral" },
-          },
-        ],
-        messages: [{ role: "user", content: userPrompt }],
-      })
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ""
 
-      for await (const event of stream) {
-        if (event.type === "content_block_delta" && event.delta.type === "text_delta") {
-          yield { type: "text", content: event.delta.text }
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+
+      let newlineIndex: number
+      while ((newlineIndex = buffer.indexOf("\n")) !== -1) {
+        const line = buffer.slice(0, newlineIndex).trim()
+        buffer = buffer.slice(newlineIndex + 1)
+        if (!line) continue
+        try {
+          const chunk = JSON.parse(line) as ProxyChunk
+          if (chunk.type === "text" && chunk.content) {
+            yield { type: "text", content: chunk.content }
+          } else if (chunk.type === "error" && chunk.content) {
+            yield { type: "error", content: chunk.content }
+          } else if (chunk.type === "done") {
+            yield { type: "done" }
+          }
+        } catch {
+          // ignore malformed lines
         }
       }
-      yield { type: "done" }
-    } catch (err) {
-      const message = err instanceof Error ? err.message : "Unknown error"
-      yield { type: "error", content: `Live request failed: ${message}` }
-      yield { type: "done" }
     }
   },
 }

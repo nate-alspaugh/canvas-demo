@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react"
 import type { ClientMode, ResearchClient } from "./client"
 import { cannedClient } from "./canned"
-import { liveClient, isLiveAvailable } from "./live"
+import { liveClient, probeLiveAvailable } from "./live"
 
 const MODE_STORAGE_KEY = "canvas-demo-research-mode"
 
@@ -24,62 +24,39 @@ function writeMode(mode: ClientMode): void {
 }
 
 export function getClient(mode: ClientMode): ResearchClient {
-  if (mode === "live") {
-    if (!isLiveAvailable()) return cannedClient
-    return liveClient
-  }
-  return cannedClient
+  return mode === "live" ? liveClient : cannedClient
 }
 
 export function useResearchMode(): {
   mode: ClientMode
   liveAvailable: boolean
   setMode: (mode: ClientMode) => void
-  setApiKey: (key: string) => void
-  clearApiKey: () => void
 } {
   const [mode, setModeState] = useState<ClientMode>(readMode)
-  const [, forceTick] = useState(0)
+  const [liveAvailable, setLiveAvailable] = useState(false)
 
   useEffect(() => {
     writeMode(mode)
   }, [mode])
 
-  const setMode = (next: ClientMode) => {
-    setModeState(next)
-  }
-
-  const setApiKey = (key: string) => {
-    try {
-      if (key.trim()) {
-        localStorage.setItem("anthropic_api_key", key.trim())
-      } else {
-        localStorage.removeItem("anthropic_api_key")
-      }
-    } catch {
-      // ignore
+  // Probe the proxy once on mount; re-probe whenever switching to live.
+  useEffect(() => {
+    let cancelled = false
+    probeLiveAvailable().then((ok) => {
+      if (!cancelled) setLiveAvailable(ok)
+    })
+    return () => {
+      cancelled = true
     }
-    forceTick((v) => v + 1)
-  }
-
-  const clearApiKey = () => {
-    try {
-      localStorage.removeItem("anthropic_api_key")
-    } catch {
-      // ignore
-    }
-    forceTick((v) => v + 1)
-  }
+  }, [mode])
 
   return {
     mode,
-    liveAvailable: isLiveAvailable(),
-    setMode,
-    setApiKey,
-    clearApiKey,
+    liveAvailable,
+    setMode: setModeState,
   }
 }
 
 export type { ClientMode, ResearchClient, ReportChunk, AskInput } from "./client"
 export { cannedClient } from "./canned"
-export { liveClient, isLiveAvailable } from "./live"
+export { liveClient, probeLiveAvailable } from "./live"
