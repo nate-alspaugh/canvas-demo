@@ -1,0 +1,14 @@
+import { defineConfig } from "vite"
+import react from "@vitejs/plugin-react-swc"
+import tsconfigPaths from "vite-tsconfig-paths"
+
+export default defineConfig({
+  plugins: [react(), tsconfigPaths()],
+  resolve: {
+    dedupe: ["react", "react-dom"],
+  },
+  server: {
+    port: 5179,
+    strictPort: false,
+  },
+})
